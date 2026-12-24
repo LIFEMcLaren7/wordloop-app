@@ -6,7 +6,7 @@ import Blocks from './CubeWave';
 import { colors } from './theme';
 
 // The middle of each turn crosses the edge of the incoming page.
-const sweep = 0.68;
+const sweep = 0.72;
 const pivot = (1 - sweep) * 0.4;
 const bleed = 6;
 
@@ -15,26 +15,25 @@ const Wave = memo(function Wave({ turn, width, height, wide }) {
   const columns = wide ? 12 : 8;
   const size = width / columns;
   const rows = Math.ceil(height / size);
-  const tiles = Array.from({ length: rows * columns }, (_, i) => {
-    const x = i % columns;
-    const y = Math.floor(i / columns);
-    return {
-      left: x * size, top: y * size, diagonal: x + y,
-      color: swatches[(x + y) % swatches.length],
-    };
-  });
   // All blocks on a diagonal share a clock. The small recoil is part of
   // the last third of the turn, with no extra pause between questions.
   const tracks = Array.from({ length: rows + columns - 1 }, (_, i) => {
     const start = sweep * (i + 1) * size / (width + height);
     return {
       start, duration: 1 - sweep,
+      color: swatches[i % swatches.length],
+      tiles: [],
       angle: [0, 3, 12, 26, 45, 66, 82, 90, 85, 89, 90],
       scale: [0, .42, .80, .85, .82, .86, .95, 1.02, .94, .54, 0],
       lift: [0, 0, 1, 2, 3, 2, 1, -1, 1, 0, 0],
     };
   });
-  return <Blocks {...{ turn, tiles, tracks, size, width, height }} />;
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < columns; col++) {
+      tracks[row + col].tiles.push({ left: col * size, top: row * size });
+    }
+  }
+  return <Blocks {...{ turn, tracks, size, width, height }} />;
 });
 
 export function FlipGrid({ turn, wide, children }) {

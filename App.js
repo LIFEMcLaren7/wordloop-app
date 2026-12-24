@@ -2,11 +2,11 @@ import { Jersey10_400Regular, useFonts } from '@expo-google-fonts/jersey-10';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PictureStage, useReducedMotion } from './src/Arcade';
 import { FlipGrid } from './src/FlipGrid';
-import { useAudioPlayer } from 'expo-audio';
+import { useTurnSound } from './src/useTurnSound';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated, Easing, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
+  Animated, Easing, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
 } from 'react-native';
 import decks from './src/decks';
 import preferred from './src/data/frames.json';
@@ -141,42 +141,46 @@ export default function App() {
   if (!ready && !error) return null;
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={[styles.page, { backgroundColor: colors.blue }]}>
+      <SafeAreaView style={styles.page} edges={['left', 'right', 'bottom']}>
+        <SafeAreaView edges={['top']} style={{ backgroundColor: colors.blue }} />
         <Practice />
       </SafeAreaView>
     </SafeAreaProvider>
   );
 }
 
-function SettingsPanel({ wide, reduced, title, onClose, children }) {
-  const [reveal] = useState(() => new Animated.Value(0));
+function HeaderSection({ wide, open, reduced, children }) {
+  const [height] = useState(() => new Animated.Value(0));
+  const [measured, setMeasured] = useState(0);
+  const [mounted, setMounted] = useState(false);
+
   useEffect(() => {
     if (wide) return;
-    const enter = Animated.timing(reveal, { toValue: 1, duration: 210, useNativeDriver: true });
-    enter.start();
-    return () => enter.stop();
-  }, [wide, reveal]);
+    const target = open ? measured : 0;
+    if (reduced) {
+      height.setValue(target);
+      return;
+    }
+    const slide = Animated.timing(height, {
+      toValue: target, duration: 240, easing: Easing.inOut(Easing.cubic), useNativeDriver: false,
+    });
+    slide.start(({ finished }) => {
+      if (finished && !open) setMounted(false);
+    });
+    return () => slide.stop();
+  }, [wide, open, reduced, measured, height]);
 
-  if (wide) return <View style={styles.sidebar}>{children}</View>;
+  if (wide) return children;
+  if (!open && (!mounted || reduced)) return null;
   return (
-    <Modal transparent onRequestClose={onClose}>
-      <Animated.View style={[styles.scrim, { opacity: reveal }]}>
-        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onClose} />
-        <Animated.View style={[styles.panel, {
-          transform: [{ translateY: reduced ? 0 : reveal.interpolate({ inputRange: [0, 1], outputRange: [96, 0] }) }],
-        }]}>
-          <SafeAreaView style={{ flexShrink: 1 }} edges={['bottom']}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.sheetTitle}>{title}</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Close" style={styles.close} onPress={onClose}>
-                <Text style={styles.closeText}>×</Text>
-              </Pressable>
-            </View>
-            <ScrollView contentContainerStyle={{ paddingBottom: 18 }}>{children}</ScrollView>
-          </SafeAreaView>
-        </Animated.View>
-      </Animated.View>
-    </Modal>
+    <Animated.View style={{ height, overflow: 'hidden' }} pointerEvents={open ? 'auto' : 'none'} aria-hidden={!open}>
+      <View style={styles.headerSection} onLayout={({ nativeEvent }) => {
+        setMeasured(nativeEvent.layout.height);
+        setMounted(true);
+      }}>
+        {children}
+      </View>
+    </Animated.View>
   );
 }
 
@@ -188,6 +192,7 @@ function Practice() {
   const imageHeight = Math.max(128, Math.min(300, usableHeight - 460, width * 0.76));
   const wide = width > 780;
   const narrow = width <= 390;
+  const practiceTop = 12 + Math.min(48, Math.max(0, (usableHeight - 780) * 0.3));
 
   const [saved, setSaved] = useState(() => loadState());
   const [language, setLanguage] = useState(() => (loadState().language === 'es' ? 'es' : 'ja'));
@@ -196,7 +201,7 @@ function Practice() {
   const progressExpanded = panel === 'progress';
   const [mode, setMode] = useState('new');
   const [turn] = useState(() => new Animated.Value(0));
-  const click = useAudioPlayer(require('./assets/turn.wav'));
+  const chime = useTurnSound();
   const [answered, setAnswered] = useState(null);
   const [retryCard, setRetryCard] = useState(null);
   const [roundKey, setRoundKey] = useState(0);
@@ -242,6 +247,8 @@ function Practice() {
     const spoken = isJa && word.wordHiragana ? word.wordHiragana : word.word;
     const isRetry = !!retryCard;
 
+    if (correct && !reduced) chime.prepare();
+    turn.setValue(0);
     setAnswered({ word, options, index, correct, missed: isRetry || !correct });
     speak(spoken, language);
     if (!correct) setShakeKey(key => key + 1);
@@ -354,18 +361,12 @@ function Practice() {
   const flipping = !!(answered?.correct && headWord && !reduced);
   useEffect(() => {
     if (!answered) return;
-    turn.setValue(0);
     const exit = flipping
       ? Animated.timing(turn, { toValue: 1, duration: 840, easing: Easing.linear, useNativeDriver: true })
       : Animated.timing(overlayOpacity, { toValue: 0, duration: 150, useNativeDriver: true });
-    let soundTimer;
+    let stopSound;
     const timer = setTimeout(() => {
-      if (flipping) {
-        soundTimer = setTimeout(() => {
-          click.seekTo(0).catch(() => {});
-          click.play();
-        }, 510);
-      }
+      if (flipping) stopSound = chime.play();
       exit.start(({ finished }) => {
         if (!finished) return;
         if (answered.correct) {
@@ -378,16 +379,20 @@ function Practice() {
     }, answered.correct ? 750 : 850);
     return () => {
       clearTimeout(timer);
-      clearTimeout(soundTimer);
+      stopSound?.();
       exit.stop();
     };
-  }, [answered, click, flipping, overlayOpacity, turn]);
+  }, [answered, chime, flipping, overlayOpacity, turn]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return undefined;
     function onKeyDown(event) {
       if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (answered || showPrev || (!wide && panel)) return;
+      if (event.key === 'Escape' && panel) {
+        setPanel(null);
+        return;
+      }
+      if (answered || showPrev) return;
       const index = letters.indexOf(event.key.toUpperCase());
       const word = retryCard?.word ?? headWord;
       if (word && index !== -1 && index < options.length) {
@@ -433,13 +438,13 @@ function Practice() {
     }
   }
 
-  function renderQuestion(word, choices, feedback) {
+  function renderQuestion(word, choices, feedback, incoming = false) {
     return (
       <>
         <View style={[styles.media, wide && styles.mediaRow, styles.question]}>
           <View style={wide && styles.stageWide}>
             <PictureStage source={images[word.image]} height={wide ? 296 : imageHeight}
-              reduced={reduced} color={frames[word.image]} correct={feedback?.correct}>
+              reduced={reduced || incoming} color={frames[word.image]} correct={feedback?.correct}>
               {feedback && (
                 <Animated.View
                   accessibilityLiveRegion="polite"
@@ -536,7 +541,7 @@ function Practice() {
     <View style={styles.page}>
       <StatusBar style="light" />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        <View style={[styles.masthead, { paddingHorizontal: Math.max(edgePad, (width - 1020) / 2) }]}>
+        <View style={[styles.masthead, !wide && { borderBottomWidth: 0 }, { paddingHorizontal: Math.max(edgePad, (width - 1020) / 2) }]}>
           <View style={styles.brand}>
             <Image source={require('./assets/pixels/logo.png')} style={styles.logo} />
             <Text style={[styles.brandText, width < 360 && { fontSize: 26 }]}>
@@ -565,12 +570,11 @@ function Practice() {
           )}
         </View>
 
-        <View style={[styles.layout, wide ? styles.layoutWide : styles.layoutNarrow]}>
-          {(wide || panel) && (
-            <SettingsPanel wide={wide} reduced={reduced} onClose={() => setPanel(null)}
-              title={languagesExpanded ? 'Choose language' : 'Today'}>
-              {wide && <Text style={styles.eyebrow}>Your languages</Text>}
-              {(wide || languagesExpanded) && <View style={styles.languages}>
+        <View style={[styles.layout, wide && styles.layoutWide]}>
+          <View style={wide ? styles.sidebar : styles.headerExtension}>
+            {wide && <Text style={styles.eyebrow}>Your languages</Text>}
+            <HeaderSection wide={wide} open={languagesExpanded} reduced={reduced}>
+              <View style={[styles.languages, !wide && width >= 374 && styles.languageRow]}>
                 {languages.map(item => {
                   const active = item.code === language;
                   return (
@@ -581,7 +585,8 @@ function Practice() {
                       onPress={() => { switchLanguage(item.code); setPanel(null); }}
                       style={(state) => [
                         styles.langButton,
-                        !wide && styles.sheetChoice,
+                        !wide && styles.languageChoice,
+                        !wide && width >= 374 && { flex: 1 },
                         isHovered(state) && !active && { backgroundColor: colors.langHover },
                         active && styles.langButtonActive,
                       ]}
@@ -595,9 +600,11 @@ function Practice() {
                     </Pressable>
                   );
                 })}
-              </View>}
+              </View>
+            </HeaderSection>
 
-              {(wide || progressExpanded) && <View style={[styles.progressCard, wide ? { marginTop: 24, paddingTop: 16 } : { borderTopWidth: 0 }]}>
+            <HeaderSection wide={wide} open={progressExpanded} reduced={reduced}>
+              <View style={[styles.progressCard, wide ? { marginTop: 24, paddingTop: 16 } : styles.mobileProgress]}>
                 <View style={styles.progressTop}>
                   <Text style={styles.progressTitle}>{wide ? 'Today' : names[language]}</Text>
                   <Text style={styles.metaText}>{deck.length} words</Text>
@@ -675,11 +682,11 @@ function Practice() {
                     />
                   ))}
                 </View>
-              </View>}
-            </SettingsPanel>
-          )}
+              </View>
+            </HeaderSection>
+          </View>
 
-          <View style={wide && styles.main}>
+          <View style={wide ? styles.main : [styles.layoutNarrow, { paddingTop: practiceTop }]}>
             <Animated.View style={{ opacity: cardOpacity, transform: [{ translateY: cardY }] }}>
             {showPrev && lastWord ? (
               <View style={[styles.card, { padding: wide ? 22 : 12 }]}>
@@ -793,7 +800,7 @@ function Practice() {
                   {renderQuestion(currentWord, options, answered)}
                   {flipping && (
                     <FlipGrid turn={turn} wide={wide}>
-                      {renderQuestion(headWord, freshOptions, null)}
+                      {renderQuestion(headWord, freshOptions, null, true)}
                     </FlipGrid>
                   )}
                 </View>
@@ -848,15 +855,13 @@ const styles = StyleSheet.create({
 
   layout: { width: '100%', maxWidth: 1020, alignSelf: 'center' },
   layoutWide: { flexDirection: 'row', gap: 40, paddingHorizontal: 24, paddingTop: 36, paddingBottom: 28 },
-  layoutNarrow: { gap: 12, paddingHorizontal: 16, paddingBottom: 24, paddingTop: 12 },
+  layoutNarrow: { paddingHorizontal: 16, paddingBottom: 24 },
   mobileTools: { flexDirection: 'row', gap: 12 },
   toolButton: { minHeight: 44, justifyContent: 'center' },
   toolText: { fontFamily: fonts.body, fontSize: 13, fontWeight: '700', color: colors.card },
-  scrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(12,12,34,0.54)' },
-  panel: { maxHeight: '90%', width: '100%', maxWidth: 580, alignSelf: 'center', backgroundColor: colors.page, borderTopWidth: 4, borderColor: colors.ink, paddingHorizontal: 20, paddingTop: 10 },
-  sheetTitle: { fontFamily: fonts.heading, fontSize: 34, color: colors.ink },
-  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
-  closeText: { fontSize: 30, fontWeight: '700', color: colors.ink },
+  headerExtension: { backgroundColor: colors.blue, borderBottomWidth: 3, borderBottomColor: colors.line },
+  headerSection: { flexShrink: 0, paddingHorizontal: 16, paddingBottom: 16 },
+  mobileProgress: { backgroundColor: colors.card, borderWidth: 2, borderColor: colors.ink, padding: 14, paddingHorizontal: 16 },
   sidebar: { flexShrink: 0, width: 216, paddingTop: 8 },
   main: { flex: 1, minWidth: 0 },
 
@@ -865,7 +870,8 @@ const styles = StyleSheet.create({
     fontWeight: '800', textTransform: 'uppercase', color: colors.blue,
   },
   languages: { gap: 8 },
-  sheetChoice: { borderColor: colors.ink, borderWidth: 2, paddingVertical: 14 },
+  languageRow: { flexDirection: 'row' },
+  languageChoice: { borderColor: colors.ink, borderWidth: 2, backgroundColor: colors.card, minHeight: 60 },
   tick: { marginLeft: 'auto', fontWeight: '900', fontSize: 20, color: colors.ink },
   langButton: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
@@ -975,7 +981,7 @@ const styles = StyleSheet.create({
   translationText: { fontFamily: fonts.body, color: colors.ink, fontWeight: '600' },
   blank: { color: colors.blue, fontWeight: '800' },
 
-  options: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 20 },
+  options: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 40 },
   optionWrap: { flexGrow: 1, flexBasis: '45%', minWidth: 0 },
   option: {
     alignItems: 'center', justifyContent: 'center',

@@ -30,11 +30,11 @@ function project({ start, duration, angle, scale, lift }, time, size) {
   ];
 }
 
-export default function Blocks({ turn, tiles, tracks, size, width, height }) {
+export default function Blocks({ turn, tracks, size, width, height }) {
   const canvas = useRef(null);
   useEffect(() => {
     const ctx = canvas.current.getContext('2d');
-    const ratio = Math.min(window.devicePixelRatio, 2);
+    const ratio = Math.min(window.devicePixelRatio, 1.5);
     ctx.canvas.width = Math.ceil(width * ratio);
     ctx.canvas.height = Math.ceil(height * ratio);
     ctx.scale(ratio, ratio);
@@ -42,15 +42,23 @@ export default function Blocks({ turn, tiles, tracks, size, width, height }) {
     ctx.lineJoin = 'round';
     const id = turn.addListener(({ value }) => {
       ctx.clearRect(0, 0, width, height);
-      const shapes = tracks.map(track => project(track, value, size));
-      for (const tile of tiles) {
-        const faces = shapes[tile.diagonal];
+      // All cubes on a diagonal share their geometry, color and lighting.
+      // Batch them into just three paths, regardless of the diagonal length.
+      for (const track of tracks) {
+        const faces = project(track, value, size);
         if (!faces) continue;
         for (const [points, shade] of faces) {
           ctx.beginPath();
-          for (const [x, y] of points) ctx.lineTo(tile.left + size / 2 + x, tile.top + size / 2 + y);
-          ctx.closePath();
-          ctx.fillStyle = tile.color;
+          for (const tile of track.tiles) {
+            const x = tile.left + size / 2;
+            const y = tile.top + size / 2;
+            ctx.moveTo(x + points[0][0], y + points[0][1]);
+            for (let i = 1; i < points.length; i++) {
+              ctx.lineTo(x + points[i][0], y + points[i][1]);
+            }
+            ctx.closePath();
+          }
+          ctx.fillStyle = track.color;
           ctx.fill();
           ctx.fillStyle = shade;
           ctx.fill();
@@ -59,6 +67,6 @@ export default function Blocks({ turn, tiles, tracks, size, width, height }) {
       }
     });
     return () => turn.removeListener(id);
-  }, [turn, tiles, tracks, size, width, height]);
+  }, [turn, tracks, size, width, height]);
   return <canvas ref={canvas} style={{ position: 'absolute', inset: 0, width, height }} />;
 }
