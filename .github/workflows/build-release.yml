@@ -1,0 +1,153 @@
+name: WordLoop mobile builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['master']
+    tags: ['v*']
+    paths: ['.github/workflows/build-release.yml']
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npx expo export --platform web --output-dir dist > web-build.log
+
+  ios:
+    needs: tests
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Generate iOS project and install pods
+        run: npx expo prebuild --platform ios --non-interactive
+      - name: Build unsigned device app
+        run: |
+          set -euo pipefail
+          WORKSPACE="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          PROJECT="$(find ios -maxdepth 1 -name '*.xcodeproj' -print -quit)"
+          SCHEME="$(basename "$PROJECT" .xcodeproj)"
+          test -n "$WORKSPACE"
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package and check IPA
+        run: |
+          set -euo pipefail
+          APP="$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d -print -quit)"
+          test -n "$APP"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = com.wordloop.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" = "$(node -p "require('./app.json').expo.version")"
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          cd build
+          zip -qry WordLoop-unsigned.ipa Payload
+          unzip -tq WordLoop-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WordLoop-unsigned-ipa
+          path: build/WordLoop-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - name: Generate Android project
+        run: npx expo prebuild --platform android --non-interactive
+      - name: Build unsigned ARM64 APK
+        run: |
+          set -euo pipefail
+          # The existing APK used a private release key. Do not substitute
+          # the template debug key, which cannot update that installation.
+          cat > "$RUNNER_TEMP/unsigned.gradle" <<'GRADLE'
+          gradle.beforeProject { project ->
+            project.plugins.withId('com.android.application') {
+              project.androidComponents.finalizeDsl { dsl ->
+                dsl.buildTypes.getByName('release').signingConfig = null
+              }
+            }
+          }
+          GRADLE
+          cd android
+          ./gradlew :app:assembleRelease -I "$RUNNER_TEMP/unsigned.gradle" -PreactNativeArchitectures=arm64-v8a --no-daemon
+          cd ..
+          APK="$(find android/app/build/outputs/apk/release -name '*.apk' -print -quit)"
+          test -n "$APK"
+          mkdir -p build
+          cp "$APK" build/WordLoop-arm64-unsigned.apk
+          unzip -tq build/WordLoop-arm64-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WordLoop-unsigned-apk
+          path: build/WordLoop-arm64-unsigned.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: [ios, android]
+    if: ${{ always() && github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && (needs.ios.result == 'success' || needs.android.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: WordLoop-unsigned-*
+          path: packages
+          merge-multiple: true
+      - name: Attach verified build packages to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF_NAME" == master ]]; then TAG="v$(node -p 'require("./app.json").expo.version')"; else TAG="$REF_NAME"; fi
+          shopt -s nullglob
+          files=(packages/*.ipa packages/*.apk)
+          test "${#files[@]}" -gt 0
+          sha256sum "${files[@]}"
+          cat > notes.md <<'NOTES'
+          - Save study progress persistently on native platforms; preserve existing web data.
+          - Fix clipping in the language chooser and make the Today panel open immediately.
+          - Replace random cube colors with artwork-matched transition colors and compositor animations.
+          - Keep the original app identifiers for in-place updates.
+
+          The IPA is unsigned and requires signing with the same identity/bundle identifier as the existing installation. The unsigned Android APK requires the original release signing key to update the existing app without uninstalling it. Do not uninstall an existing app merely to install this update.
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release exists: not overwriting published assets."
+            exit 0
+          fi
+          gh release create "$TAG" "${files[@]}" --target "$GITHUB_SHA" --title "WordLoop $TAG" --notes-file notes.md

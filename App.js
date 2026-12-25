@@ -4,9 +4,9 @@ import { PictureStage, useReducedMotion } from './src/Arcade';
 import { FlipGrid } from './src/FlipGrid';
 import { useTurnSound } from './src/useTurnSound';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated, Easing, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
+  ActivityIndicator, Animated, Easing, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
 } from 'react-native';
 import decks from './src/decks';
 import preferred from './src/data/frames.json';
@@ -138,53 +138,75 @@ function ClozeText({ cloze, style }) {
 
 export default function App() {
   const [ready, error] = useFonts({ Jersey10_400Regular });
+  const [initialState, setInitialState] = useState(null);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadState().then(data => {
+      if (!cancelled) setInitialState(data);
+    }).catch(err => {
+      console.warn('Unable to read WordLoop progress', err);
+      if (!cancelled) setLoadError(true);
+    });
+    return () => { cancelled = true; };
+  }, [attempt]);
+
   if (!ready && !error) return null;
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.page} edges={['left', 'right', 'bottom']}>
         <SafeAreaView edges={['top']} style={{ backgroundColor: colors.blue }} />
-        <Practice />
+        {initialState !== null ? <Practice initialState={initialState} /> : (
+          <View style={styles.loadingScreen}>
+            {loadError ? <>
+              <Text style={styles.storageMessage}>Could not load your saved progress. Your data has not been overwritten.</Text>
+              <Pressable accessibilityRole="button" style={styles.completeButton}
+                onPress={() => { setLoadError(false); setAttempt(n => n + 1); }}>
+                <Text style={styles.completeButtonText}>Try again</Text>
+              </Pressable>
+            </> : <>
+              <ActivityIndicator color={colors.blue} />
+              <Text style={styles.storageMessage}>Loading your progress…</Text>
+            </>}
+          </View>
+        )}
       </SafeAreaView>
     </SafeAreaProvider>
   );
 }
 
 function HeaderSection({ wide, open, reduced, children }) {
-  const [height] = useState(() => new Animated.Value(0));
-  const [measured, setMeasured] = useState(0);
-  const [mounted, setMounted] = useState(false);
+  const [opacity] = useState(() => new Animated.Value(0));
+  const [y] = useState(() => new Animated.Value(-6));
 
-  useEffect(() => {
-    if (wide) return;
-    const target = open ? measured : 0;
-    if (reduced) {
-      height.setValue(target);
-      return;
-    }
-    const slide = Animated.timing(height, {
-      toValue: target, duration: 240, easing: Easing.inOut(Easing.cubic), useNativeDriver: false,
-    });
-    slide.start(({ finished }) => {
-      if (finished && !open) setMounted(false);
-    });
-    return () => slide.stop();
-  }, [wide, open, reduced, measured, height]);
+  // Let Yoga lay out the panel at its natural full height. Animating a
+  // parent height measured from its own clipped child caused the partial
+  // iOS Language panel and expensive re-layouts on every Today frame.
+  useLayoutEffect(() => {
+    if (wide || !open) return undefined;
+    opacity.setValue(reduced ? 1 : 0);
+    y.setValue(reduced ? 0 : -6);
+    if (reduced) return undefined;
+    const enter = Animated.parallel([
+      Animated.timing(opacity, { toValue: 1, duration: 120, useNativeDriver: true }),
+      Animated.timing(y, { toValue: 0, duration: 120, useNativeDriver: true }),
+    ]);
+    enter.start();
+    return () => enter.stop();
+  }, [wide, open, reduced, opacity, y]);
 
   if (wide) return children;
-  if (!open && (!mounted || reduced)) return null;
+  if (!open) return null;
   return (
-    <Animated.View style={{ height, overflow: 'hidden' }} pointerEvents={open ? 'auto' : 'none'} aria-hidden={!open}>
-      <View style={styles.headerSection} onLayout={({ nativeEvent }) => {
-        setMeasured(nativeEvent.layout.height);
-        setMounted(true);
-      }}>
-        {children}
-      </View>
+    <Animated.View style={[styles.headerSection, { opacity, transform: [{ translateY: y }] }]}>
+      {children}
     </Animated.View>
   );
 }
 
-function Practice() {
+function Practice({ initialState }) {
   const reduced = useReducedMotion();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -194,8 +216,10 @@ function Practice() {
   const narrow = width <= 390;
   const practiceTop = 12 + Math.min(48, Math.max(0, (usableHeight - 780) * 0.3));
 
-  const [saved, setSaved] = useState(() => loadState());
-  const [language, setLanguage] = useState(() => (loadState().language === 'es' ? 'es' : 'ja'));
+  const [saved, setSaved] = useState(initialState);
+  const savedRef = useRef(initialState);
+  const [saveError, setSaveError] = useState(false);
+  const [language, setLanguage] = useState(initialState.language === 'es' ? 'es' : 'ja');
   const [panel, setPanel] = useState(null);
   const languagesExpanded = panel === 'languages';
   const progressExpanded = panel === 'progress';
@@ -231,13 +255,22 @@ function Practice() {
   );
   const options = answered?.options ?? retryCard?.options ?? freshOptions;
 
-  function update(updater) {
-    setSaved(prev => {
-      const next = updater(prev);
-      saveState(next);
-      return next;
+  const persist = useCallback((next) => {
+    saveState(next).then(() => {
+      if (savedRef.current === next) setSaveError(false);
+    }).catch(error => {
+      console.warn('Unable to save WordLoop progress', error);
+      if (savedRef.current === next) setSaveError(true);
     });
-  }
+  }, []);
+
+  const update = useCallback((updater) => {
+    // Do not perform I/O in a React state updater (which React may replay).
+    const next = updater(savedRef.current);
+    savedRef.current = next;
+    setSaved(next);
+    persist(next);
+  }, [persist]);
 
   function choose(index) {
     if (answered) return;
@@ -343,7 +376,7 @@ function Practice() {
       const langState = prev[language] ?? freshLangState();
       return { ...prev, language, [language]: bumpStat(langState, headWord.id, 'shown') };
     });
-  }, [answered, retryCard, headWord, language, mode, roundKey]);
+  }, [answered, retryCard, headWord, language, mode, roundKey, update]);
 
   // 每次进入答题反馈时播放入场动画（同一题的补选不重复播放）
   useEffect(() => {
@@ -362,7 +395,7 @@ function Practice() {
   useEffect(() => {
     if (!answered) return;
     const exit = flipping
-      ? Animated.timing(turn, { toValue: 1, duration: 840, easing: Easing.linear, useNativeDriver: true })
+      ? Animated.timing(turn, { toValue: 1, duration: 740, easing: Easing.inOut(Easing.cubic), useNativeDriver: true })
       : Animated.timing(overlayOpacity, { toValue: 0, duration: 150, useNativeDriver: true });
     let stopSound;
     const timer = setTimeout(() => {
@@ -570,11 +603,17 @@ function Practice() {
           )}
         </View>
 
+        {saveError && (
+          <Pressable accessibilityRole="button" accessibilityLiveRegion="polite"
+            style={styles.saveWarning} onPress={() => persist(savedRef.current)}>
+            <Text style={styles.storageMessage}>Progress could not be saved. Tap to retry.</Text>
+          </Pressable>
+        )}
         <View style={[styles.layout, wide && styles.layoutWide]}>
           <View style={wide ? styles.sidebar : styles.headerExtension}>
             {wide && <Text style={styles.eyebrow}>Your languages</Text>}
             <HeaderSection wide={wide} open={languagesExpanded} reduced={reduced}>
-              <View style={[styles.languages, !wide && width >= 374 && styles.languageRow]}>
+              <View style={[styles.languages, !wide && width >= 420 && styles.languageRow]}>
                 {languages.map(item => {
                   const active = item.code === language;
                   return (
@@ -586,7 +625,7 @@ function Practice() {
                       style={(state) => [
                         styles.langButton,
                         !wide && styles.languageChoice,
-                        !wide && width >= 374 && { flex: 1 },
+                        !wide && width >= 420 && { flex: 1 },
                         isHovered(state) && !active && { backgroundColor: colors.langHover },
                         active && styles.langButtonActive,
                       ]}
@@ -799,7 +838,7 @@ function Practice() {
                 <View>
                   {renderQuestion(currentWord, options, answered)}
                   {flipping && (
-                    <FlipGrid turn={turn} wide={wide}>
+                    <FlipGrid turn={turn} fromColor={frames[currentWord.image]} toColor={frames[headWord.image]}>
                       {renderQuestion(headWord, freshOptions, null, true)}
                     </FlipGrid>
                   )}
@@ -837,6 +876,9 @@ function Practice() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.page },
+  loadingScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 24 },
+  storageMessage: { textAlign: 'center', color: colors.ink, fontFamily: fonts.body, fontSize: 14 },
+  saveWarning: { padding: 12, backgroundColor: colors.incorrectBg },
   scroll: { flex: 1 },
   scrollContent: { flexGrow: 1 },
   masthead: {

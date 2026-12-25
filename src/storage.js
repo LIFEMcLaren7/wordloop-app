@@ -1,21 +1,14 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import { createStateStore } from './persistence';
 
-const storageKey = 'wordloop-v2';
+const adapter = Platform.OS === 'web'
+  ? {
+      getItem: key => globalThis.localStorage.getItem(key),
+      setItem: (key, value) => globalThis.localStorage.setItem(key, value),
+    }
+  : AsyncStorage;
 
-export function loadState() {
-  if (Platform.OS !== 'web') return {};
-  try {
-    return JSON.parse(localStorage.getItem(storageKey)) ?? {};
-  } catch {
-    return {};
-  }
-}
-
-export function saveState(state) {
-  if (Platform.OS !== 'web') return;
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(state));
-  } catch {
-    // The session remains usable if browser storage is unavailable.
-  }
-}
+const store = createStateStore(adapter);
+export const loadState = store.load;
+export const saveState = store.save;
