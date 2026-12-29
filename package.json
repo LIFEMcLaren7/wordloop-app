@@ -1,6 +1,6 @@
 {
   "name": "wordloop-app",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "main": "index.js",
   "dependencies": {
     "@expo-google-fonts/jersey-10": "^0.4.1",
