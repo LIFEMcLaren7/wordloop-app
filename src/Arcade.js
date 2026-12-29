@@ -30,7 +30,7 @@ const stars = [
 function VictoryBurst() {
   const [burst] = useState(() => new Animated.Value(0));
   useEffect(() => {
-    const animation = Animated.timing(burst, { toValue: 1, duration: 660, useNativeDriver: true });
+    const animation = Animated.timing(burst, { toValue: 1, duration: 380, useNativeDriver: true });
     animation.start();
     return () => animation.stop();
   }, [burst]);
@@ -66,7 +66,7 @@ export function PictureStage({ source, height, reduced, color, correct, children
   useEffect(() => {
     reaction.setValue(0);
     if (correct == null || reduced) return;
-    const response = Animated.timing(reaction, { toValue: 1, duration: 690, useNativeDriver: true });
+    const response = Animated.timing(reaction, { toValue: 1, duration: correct ? 390 : 690, useNativeDriver: true });
     response.start();
     return () => response.stop();
   }, [reaction, correct, reduced]);

@@ -28,7 +28,7 @@ export function FlipGrid({ turn, wide, pageRef, waveRef, children }) {
       } catch (error) {
         console.warn('Could not capture page turn', error);
       }
-    }, 200);
+    }, 440);
     return () => {
       disposed = true;
       clearTimeout(timer);
