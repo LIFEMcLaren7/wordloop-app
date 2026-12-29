@@ -1,0 +1,42 @@
+name: Verify and publish WordLoop 1.0.2
+on:
+  push:
+    branches: [release/wordloop-102]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: WordLoop-unsigned-ipa
+          run-id: 52478991736
+          github-token: ${{ github.token }}
+      - name: Verify universal IPA and signed APK
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import zipfile,plistlib,re
+          with zipfile.ZipFile('WordLoop-unsigned.ipa') as z:
+              assert z.testzip() is None
+              info, = [p for p in z.namelist() if re.fullmatch('Payload/[^/]+[.]app/Info.plist', p)]
+              data=plistlib.loads(z.read(info))
+              assert data['CFBundleIdentifier']=='com.wordloop.app'
+              assert data['CFBundleShortVersionString']=='1.0.2'
+              assert data['CFBundleVersion']=='3'
+              assert sorted(data['UIDeviceFamily'])==[1,2]
+              assert len(set(data['UISupportedInterfaceOrientations~ipad']))==4
+              assert not data.get('UIRequiresFullScreen',False)
+              assert info.replace('Info.plist','_CodeSignature/CodeResources') not in z.namelist()
+          PY
+          sha256sum -c apk.sha256
+          mv WordLoop-unsigned.ipa WordLoop-1.0.2-universal-unsigned.ipa
+          sha256sum WordLoop-*.apk WordLoop-*.ipa > SHA256SUMS.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.0.2 WordLoop-*.ipa WordLoop-*.apk SHA256SUMS.txt --target b757d2f57c6e01dccc518311ba69ecfd7935422b --title "WordLoop v1.0.2" --notes-file notes.md --latest
