@@ -224,6 +224,8 @@ function Practice({ initialState }) {
   const languagesExpanded = panel === 'languages';
   const progressExpanded = panel === 'progress';
   const [mode, setMode] = useState('new');
+  const waveRef = useRef(null);
+  const turnDuration = 840;
   const [turn] = useState(() => new Animated.Value(0));
   const chime = useTurnSound();
   const [answered, setAnswered] = useState(null);
@@ -395,11 +397,14 @@ function Practice({ initialState }) {
   useEffect(() => {
     if (!answered) return;
     const exit = flipping
-      ? Animated.timing(turn, { toValue: 1, duration: 740, easing: Easing.inOut(Easing.cubic), useNativeDriver: true })
+      ? Animated.timing(turn, { toValue: 1, duration: turnDuration, easing: Easing.linear, useNativeDriver: true })
       : Animated.timing(overlayOpacity, { toValue: 0, duration: 150, useNativeDriver: true });
     let stopSound;
     const timer = setTimeout(() => {
-      if (flipping) stopSound = chime.play();
+      if (flipping) {
+        waveRef.current?.start(turnDuration);
+        stopSound = chime.play();
+      }
       exit.start(({ finished }) => {
         if (!finished) return;
         if (answered.correct) {
@@ -838,7 +843,7 @@ function Practice({ initialState }) {
                 <View>
                   {renderQuestion(currentWord, options, answered)}
                   {flipping && (
-                    <FlipGrid turn={turn} fromColor={frames[currentWord.image]} toColor={frames[headWord.image]}>
+                    <FlipGrid waveRef={waveRef} turn={turn} wide={wide}>
                       {renderQuestion(headWord, freshOptions, null, true)}
                     </FlipGrid>
                   )}
