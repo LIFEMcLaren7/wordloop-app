@@ -208,13 +208,21 @@ function HeaderSection({ wide, open, reduced, children }) {
 
 function Practice({ initialState }) {
   const reduced = useReducedMotion();
-  const { width, height } = useWindowDimensions();
+  const { width: windowWidth, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const width = windowWidth - insets.left - insets.right;
   const usableHeight = height - insets.top - insets.bottom;
-  const imageHeight = Math.max(128, Math.min(300, usableHeight - 460, width * 0.76));
-  const wide = width > 780;
+  // Size to the active window so Split View and Stage Manager work without a remount.
+  const wide = width >= 960 && width > usableHeight;
+  const largeText = width >= 600;
+  const tabletColumn = !wide && largeText;
+  const imageHeight = tabletColumn
+    ? Math.max(200, Math.min(500, usableHeight - 590, width * 0.58))
+    : Math.max(128, Math.min(300, usableHeight - 460, width * 0.76));
   const narrow = width <= 390;
-  const practiceTop = 12 + Math.min(48, Math.max(0, (usableHeight - 780) * 0.3));
+  const practiceTop = tabletColumn
+    ? Math.min(122, Math.max(20, (usableHeight - imageHeight - 536) / 2))
+    : 12 + Math.min(48, Math.max(0, (usableHeight - 780) * 0.3));
 
   const [saved, setSaved] = useState(initialState);
   const savedRef = useRef(initialState);
@@ -520,7 +528,7 @@ function Practice({ initialState }) {
               cloze={isJa && word.clozeHiragana ? word.clozeHiragana : word.cloze}
               style={[
                 styles.promptText,
-                { fontSize: wide ? 23 : 18, lineHeight: wide ? 36 : 28 },
+                { fontSize: largeText ? 23 : 18, lineHeight: largeText ? 36 : 28 },
               ]}
             />
             {isJa && word.clozeRomaji ? (
@@ -528,7 +536,7 @@ function Practice({ initialState }) {
                 cloze={word.clozeRomaji}
                 style={[
                   styles.promptRomaji,
-                  { fontSize: wide ? 15.5 : 13, lineHeight: wide ? 24 : 20 },
+                  { fontSize: largeText ? 15.5 : 13, lineHeight: largeText ? 24 : 20 },
                 ]}
               />
             ) : null}
@@ -538,7 +546,7 @@ function Practice({ initialState }) {
                 <Text
                   style={[
                     styles.translationText,
-                    { fontSize: wide ? 15 : 13.5, lineHeight: wide ? 22 : 19 },
+                    { fontSize: largeText ? 15 : 13.5, lineHeight: largeText ? 22 : 19 },
                   ]}
                 >
                   {word.translation}
@@ -620,7 +628,7 @@ function Practice({ initialState }) {
             <Text style={styles.storageMessage}>Progress could not be saved. Tap to retry.</Text>
           </Pressable>
         )}
-        <View style={[styles.layout, wide && styles.layoutWide]}>
+        <View style={[styles.layout, wide && styles.layoutWide, wide && { paddingTop: Math.max(16, Math.min(100, (usableHeight - 700) / 2)) }]}>
           <View style={wide ? styles.sidebar : styles.headerExtension}>
             {wide && <Text style={styles.eyebrow}>Your languages</Text>}
             <HeaderSection wide={wide} open={languagesExpanded} reduced={reduced}>
@@ -798,7 +806,7 @@ function Practice({ initialState }) {
                       {recapSentence}
                     </Text>
                     {recapRomaji ? (
-                      <Text style={[styles.promptRomaji, { fontSize: wide ? 15 : 13, lineHeight: wide ? 24 : 20 }]}>
+                      <Text style={[styles.promptRomaji, { fontSize: largeText ? 15 : 13, lineHeight: largeText ? 24 : 20 }]}>
                         {recapRomaji}
                       </Text>
                     ) : null}
@@ -808,7 +816,7 @@ function Practice({ initialState }) {
                         <Text
                           style={[
                             styles.translationText,
-                            { fontSize: wide ? 15 : 13.5, lineHeight: wide ? 22 : 19 },
+                            { fontSize: largeText ? 15 : 13.5, lineHeight: largeText ? 22 : 19 },
                           ]}
                         >
                           {lastWord.translation}
@@ -851,7 +859,7 @@ function Practice({ initialState }) {
                     {renderQuestion(currentWord, options, answered)}
                   </View>
                   {flipping && (
-                    <FlipGrid pageRef={pageRef} waveRef={waveRef} turn={turn} wide={wide}>
+                    <FlipGrid pageRef={pageRef} waveRef={waveRef} turn={turn} wide={width >= 600}>
                       {renderQuestion(headWord, freshOptions, null, true)}
                     </FlipGrid>
                   )}
@@ -908,9 +916,9 @@ const styles = StyleSheet.create({
   period: { color: colors.lime },
   mastheadNote: { fontFamily: fonts.heading, color: colors.lime, fontSize: 25 },
 
-  layout: { width: '100%', maxWidth: 1020, alignSelf: 'center' },
-  layoutWide: { flexDirection: 'row', gap: 40, paddingHorizontal: 24, paddingTop: 36, paddingBottom: 28 },
-  layoutNarrow: { paddingHorizontal: 16, paddingBottom: 24 },
+  layout: { width: '100%', alignSelf: 'center' },
+  layoutWide: { maxWidth: 1020, flexDirection: 'row', gap: 40, paddingHorizontal: 24, paddingBottom: 28 },
+  layoutNarrow: { width: '100%', alignSelf: 'center', maxWidth: 700, paddingHorizontal: 16, paddingBottom: 24 },
   mobileTools: { flexDirection: 'row', gap: 12 },
   toolButton: { minHeight: 44, justifyContent: 'center' },
   toolText: { fontFamily: fonts.body, fontSize: 13, fontWeight: '700', color: colors.card },
