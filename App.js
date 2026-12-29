@@ -225,6 +225,7 @@ function Practice({ initialState }) {
   const progressExpanded = panel === 'progress';
   const [mode, setMode] = useState('new');
   const waveRef = useRef(null);
+  const pageRef = useRef(null);
   const turnDuration = 840;
   const [turn] = useState(() => new Animated.Value(0));
   const chime = useTurnSound();
@@ -392,7 +393,7 @@ function Practice({ initialState }) {
     return undefined;
   }, [answered, feedbackShift, overlayOpacity, reduced]);
 
-  // Keep the next question mounted under the moving mask until the wave finishes.
+  // Keep the current question mounted until the last tile has landed.
   const flipping = !!(answered?.correct && headWord && !reduced);
   useEffect(() => {
     if (!answered) return;
@@ -400,7 +401,12 @@ function Practice({ initialState }) {
       ? Animated.timing(turn, { toValue: 1, duration: turnDuration, easing: Easing.linear, useNativeDriver: true })
       : Animated.timing(overlayOpacity, { toValue: 0, duration: 150, useNativeDriver: true });
     let stopSound;
-    const timer = setTimeout(() => {
+    const deadline = Date.now() + 2100;
+    let timer = setTimeout(function begin() {
+      if (flipping && !waveRef.current && Date.now() < deadline) {
+        timer = setTimeout(begin, 16);
+        return;
+      }
       if (flipping) {
         waveRef.current?.start(turnDuration);
         stopSound = chime.play();
@@ -841,9 +847,11 @@ function Practice({ initialState }) {
                 </View>
 
                 <View>
-                  {renderQuestion(currentWord, options, answered)}
+                  <View ref={pageRef} collapsable={false} style={{ marginHorizontal: -6, paddingHorizontal: 6, paddingBottom: 6, marginBottom: -6, backgroundColor: colors.page }}>
+                    {renderQuestion(currentWord, options, answered)}
+                  </View>
                   {flipping && (
-                    <FlipGrid waveRef={waveRef} turn={turn} wide={wide}>
+                    <FlipGrid pageRef={pageRef} waveRef={waveRef} turn={turn} wide={wide}>
                       {renderQuestion(headWord, freshOptions, null, true)}
                     </FlipGrid>
                   )}
