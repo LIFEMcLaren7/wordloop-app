@@ -19,6 +19,6 @@ Installers are available in [Releases](https://github.com/LIFEMcLaren7/wordloop-
 
 ## License
 
-WordLoop uses [MITNC](LICENSE), a project-specific, non-commercial variant of the MIT license. You may use, modify and share the covered source for non-commercial purposes with the license notices intact. Commercial use requires separate permission. This is a source-available license, not standard MIT.
+WordLoop uses the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). See Section 2 for the exclusions and conditions.
 
 Previously granted MIT rights, including those for v1.0.2, remain in effect. See the [original MIT notices](LICENSE-MIT-legacy.txt). Expo, third-party dependencies and third-party materials retain their own licenses.
