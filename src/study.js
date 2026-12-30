@@ -6,8 +6,13 @@ export const RETRY_GAP = 3;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// Study day rolls over at 04:00 local time, not midnight: a session that
+// crosses midnight keeps counting toward the previous day's quota instead
+// of the progress suddenly resetting to 0 mid-session.
+export const DAY_ROLLOVER_HOUR = 4;
+
 export function dateKey(now = Date.now()) {
-  const d = new Date(now);
+  const d = new Date(now - DAY_ROLLOVER_HOUR * 60 * 60 * 1000);
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${d.getFullYear()}-${month}-${day}`;
