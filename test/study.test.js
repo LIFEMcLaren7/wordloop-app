@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   MAX_LEVEL, MASTERED_LEVEL, NEW_PER_DAY, buildOptions, bumpStat, dateKey, freshLangState,
-  gradeWord, planQueue, summarize,
+  dateKey as dk, gradeWord, planQueue, summarize,
 } from '../src/study.js';
 
 const es = JSON.parse(readFileSync(new URL('../src/data/es.json', import.meta.url)));
@@ -234,4 +234,19 @@ test('summarize reports today, mastery buckets and the last 7 days', () => {
   assert.equal(stats.last7[6].active, true);
   assert.equal(stats.last7[5].completed, true);
   assert.equal(stats.last7[0].active, false);
+});
+
+
+test('study day rolls over at 04:00, not midnight (progress survives midnight)', () => {
+  const before = new Date(2026, 11, 29, 23, 50, 0).getTime();
+  const afterMidnight = new Date(2026, 11, 30, 0, 10, 0).getTime();
+  const afterRollover = new Date(2026, 11, 30, 4, 10, 0).getTime();
+  assert.equal(dk(afterMidnight), dk(before));
+  assert.notEqual(dk(afterRollover), dk(before));
+  // Learning 30 words before midnight and more after keeps one daily count.
+  let state = freshLangState();
+  for (let i = 0; i < 30; i++) state = gradeWord(state, `w${i}`, true, before);
+  for (let i = 30; i < 35; i++) state = gradeWord(state, `w${i}`, true, afterMidnight);
+  assert.equal(state.daily[dk(before)].newDone, 35);
+  assert.equal(Object.keys(state.daily).length, 1);
 });
